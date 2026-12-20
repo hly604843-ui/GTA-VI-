@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>GTA VI</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#000; font-family:"Segoe UI",Arial,sans-serif; user-select:none; cursor:default; }
+  .screen { position:absolute; inset:0; display:none; }
+  .screen.active { display:block; }
+  video { width:100%; height:100%; object-fit:contain; background:#000; pointer-events:none; }
+  .bg { background:url('assets/bg.png') center/cover no-repeat; }
+  .bg::before { content:""; position:absolute; inset:0; background:rgba(0,0,0,.25); }
+
+  #installBtn {
+    position:absolute; left:50%; bottom:12%; transform:translateX(-50%);
+    padding:18px 90px; font-size:28px; font-weight:700; letter-spacing:3px; text-transform:uppercase;
+    color:#fff; border:none; border-radius:50px; cursor:pointer;
+    background:linear-gradient(90deg,#7b3fe4,#ff3d9a,#ff9a3d);
+    box-shadow:0 8px 30px rgba(0,0,0,.45); transition:transform .15s, box-shadow .15s;
+  }
+  #installBtn:hover { transform:translateX(-50%) scale(1.06); box-shadow:0 12px 40px rgba(255,61,154,.6); }
+
+  #dlText {
+    position:absolute; left:6%; top:50%; transform:translateY(-50%);
+    color:#fff; font-size:44px; font-weight:700; text-shadow:0 3px 14px rgba(0,0,0,.8);
+    letter-spacing:1px;
+  }
+  #bar { position:absolute; left:6%; right:6%; bottom:9%; }
+  #barTop { display:flex; justify-content:space-between; color:#fff; font-size:22px; margin-bottom:10px; text-shadow:0 2px 8px rgba(0,0,0,.8); }
+  #track { height:14px; background:rgba(255,255,255,.25); border-radius:10px; overflow:hidden; }
+  #fill { height:100%; width:0%; background:linear-gradient(90deg,#7b3fe4,#ff3d9a,#ff9a3d); border-radius:10px; }
+
+  #tapStart { position:absolute; inset:0; display:none; align-items:center; justify-content:center; color:#fff; font-size:30px; background:#000; z-index:5; cursor:pointer; }
+
+  #game { background:#222; }
+  canvas { display:block; width:100%; height:100%; }
+</style>
+</head>
+<body>
+
+<!-- 1: first intro -->
+<div id="intro1" class="screen active">
+  <video id="v1" src="assets/first_intro.mp4" preload="auto" playsinline></video>
+</div>
+
+<!-- 2: install -->
+<div id="install" class="screen bg">
+  <button id="installBtn">Install</button>
+</div>
+
+<!-- 3: downloading -->
+<div id="download" class="screen bg">
+  <div id="dlText">Downloading...</div>
+  <div id="bar">
+    <div id="barTop"><span id="gb">0.0 GB / 209 GB</span><span id="pct">0%</span></div>
+    <div id="track"><div id="fill"></div></div>
+  </div>
+</div>
+
+<!-- 4: second intro (cannot be skipped) -->
+<div id="intro2" class="screen">
+  <video id="v2" src="assets/second_intro.mp4" preload="auto" playsinline></video>
+</div>
+
+<!-- 5: game -->
+<div id="game" class="screen"><canvas id="cv"></canvas></div>
+
+<div id="tapStart">Click to start</div>
+
+<script>
+const $ = id => document.getElementById(id);
+// heartbeat: lets the Python launcher know the window is still open
+setInterval(()=>{ fetch('/ping',{cache:'no-store'}).catch(()=>{}); }, 2000);
+
+function show(id){ document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active')); $(id).classList.add('active'); }
+
+// Block every way of skipping / interacting with the intros
+['keydown','keyup','contextmenu'].forEach(ev => window.addEventListener(ev, e => {
+  if ($('game').classList.contains('active') && ev !== 'contextmenu') return;
+  if (ev === 'contextmenu') { e.preventDefault(); return; }
+  if (!e.altKey) e.preventDefault();
+}, true));
+
+function playVideo(v, onEnd){
+  v.controls = false;
+  v.onended = onEnd;
+  const p = v.play();
+  if (p && p.catch) p.catch(() => {
+    const t = $('tapStart'); t.style.display = 'flex';
+    t.onclick = () => { t.style.display = 'none'; v.play(); };
+  });
+}
+
+/* ---------- Intro 1 ---------- */
+playVideo($('v1'), () => show('install'));
+
+/* ---------- Install ---------- */
+$('installBtn').onclick = () => { show('download'); startDownload(); };
+
+/* ---------- Fake download: 209 GB in exactly 10 minutes, no time-left shown ---------- */
+const TOTAL_GB = 209, DURATION_MS = location.search.includes("fast=1") ? 20000 : 10 * 60 * 1000;
+const words = [
+  'Downloading', 'Downloading shader', 'Downloading textures', 'Downloading game files',
+  'Downloading audio', 'Downloading maps', 'Downloading models', 'Downloading animations',
+  'Compiling shaders', 'Downloading assets', 'Verifying files', 'Downloading world data'
+];
+function startDownload(){
+  const t0 = performance.now();
+  let wi = 0, dots = 0;
+
+  setInterval(() => { dots = (dots + 1) % 4; render(); }, 450);
+  setInterval(() => { wi = (wi + 1) % words.length; dots = 0; render(); }, 3500);
+  function render(){ $('dlText').textContent = words[wi] + '.'.repeat(dots === 0 ? 3 : dots); }
+  render();
+
+  function tick(){
+    const x = Math.min((performance.now() - t0) / DURATION_MS, 1);
+    // slight speed wobble, still always increasing, ends exactly at 100%
+    const p = Math.min(1, x + 0.01 * Math.sin(x * 40) * (1 - x) );
+    $('fill').style.width = (p * 100) + '%';
+    $('pct').textContent = Math.floor(p * 100) + '%';
+    $('gb').textContent = (p * TOTAL_GB).toFixed(1) + ' GB / ' + TOTAL_GB + ' GB';
+    if (x < 1) requestAnimationFrame(tick);
+    else setTimeout(() => { show('intro2'); playVideo($('v2'), () => { show('game'); startGame(); }); }, 600);
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- Simple game: dodge the cars, collect coins ---------- */
+function startGame(){
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  function resize(){ cv.width = innerWidth; cv.height = innerHeight; }
+  resize(); addEventListener('resize', resize);
+
+  const keys = {};
+  addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (over && (e.key === ' ' || e.key === 'Enter')) reset(); });
+  addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+  let player, items, score, lives, speed, spawn, over, roadOff, best = 0;
+  function reset(){
+    player = { x: cv.width/2, w: 54, h: 100 };
+    items = []; score = 0; lives = 3; speed = 6; spawn = 0; over = false; roadOff = 0;
+  }
+  reset();
+
+  function roadBounds(){ const w = Math.min(cv.width * 0.6, 640); return { l:(cv.width-w)/2, r:(cv.width+w)/2, w }; }
+
+  function update(){
+    if (over) return;
+    const rb = roadBounds();
+    if (keys['arrowleft'] || keys['a']) player.x -= 9;
+    if (keys['arrowright'] || keys['d']) player.x += 9;
+    player.x = Math.max(rb.l + player.w/2 + 6, Math.min(rb.r - player.w/2 - 6, player.x));
+    speed += 0.0015;
+    roadOff = (roadOff + speed) % 80;
+
+    if (--spawn <= 0) {
+      spawn = Math.max(18, 55 - speed * 2);
+      const isCoin = Math.random() < 0.35;
+      items.push({ coin: isCoin, x: rb.l + 40 + Math.random() * (rb.w - 80), y: -80,
+                   w: isCoin ? 30 : 54, h: isCoin ? 30 : 100,
+                   color: ['#ff3d9a','#7b3fe4','#3dd5ff','#ff9a3d'][Math.floor(Math.random()*4)] });
+    }
+    const py = cv.height - 150;
+    for (const it of items) {
+      it.y += speed * (it.coin ? 0.9 : 1.1);
+      if (!it.dead && Math.abs(it.x - player.x) < (it.w + player.w)/2 && Math.abs(it.y - py) < (it.h + player.h)/2) {
+        it.dead = true;
+        if (it.coin) score += 10; else { lives--; if (lives <= 0) { over = true; best = Math.max(best, score); } }
+      }
+    }
+    items = items.filter(it => !it.dead && it.y < cv.height + 120);
+    score += 0.05;
+  }
+
+  function car(x, y, w, h, color){
+    ctx.fillStyle = color; ctx.fillRect(x - w/2, y - h/2, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.fillRect(x - w/2 + 6, y - h/2 + 14, w - 12, 22);
+    ctx.fillStyle = '#111'; ctx.fillRect(x - w/2 - 4, y - h/2 + 10, 4, 20); ctx.fillRect(x + w/2, y - h/2 + 10, 4, 20);
+    ctx.fillRect(x - w/2 - 4, y + h/2 - 30, 4, 20); ctx.fillRect(x + w/2, y + h/2 - 30, 4, 20);
+  }
+
+  function draw(){
+    const rb = roadBounds();
+    const g = ctx.createLinearGradient(0,0,0,cv.height);
+    g.addColorStop(0,'#5b3a9e'); g.addColorStop(.6,'#c4478f'); g.addColorStop(1,'#ff9a3d');
+    ctx.fillStyle = g; ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.fillStyle = '#2a2a33'; ctx.fillRect(rb.l, 0, rb.w, cv.height);
+    ctx.fillStyle = '#fff'; ctx.fillRect(rb.l, 0, 6, cv.height); ctx.fillRect(rb.r - 6, 0, 6, cv.height);
+    ctx.fillStyle = '#ffd24d';
+    for (let y = -80 + roadOff; y < cv.height; y += 80) ctx.fillRect(cv.width/2 - 4, y, 8, 40);
+
+    for (const it of items) {
+      if (it.coin) {
+        ctx.fillStyle = '#ffd24d'; ctx.beginPath(); ctx.arc(it.x, it.y, 15, 0, 7); ctx.fill();
+        ctx.fillStyle = '#c99a00'; ctx.beginPath(); ctx.arc(it.x, it.y, 8, 0, 7); ctx.fill();
+      } else car(it.x, it.y, it.w, it.h, it.color);
+    }
+    car(player.x, cv.height - 150, player.w, player.h, '#ffffff');
+
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 28px Segoe UI'; ctx.textAlign = 'left';
+    ctx.fillText('Score: ' + Math.floor(score), 24, 44);
+    ctx.fillText('Lives: ' + '♥'.repeat(Math.max(lives,0)), 24, 80);
+    ctx.textAlign = 'right'; ctx.fillText('Best: ' + Math.floor(best), cv.width - 24, 44);
+    ctx.textAlign = 'center'; ctx.font = '18px Segoe UI';
+    ctx.fillText('← → or A / D to move · collect coins · avoid cars', cv.width/2, cv.height - 20);
+
+    if (over) {
+      ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0,0,cv.width,cv.height);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 64px Segoe UI'; ctx.fillText('GAME OVER', cv.width/2, cv.height/2 - 10);
+      ctx.font = '28px Segoe UI'; ctx.fillText('Score ' + Math.floor(score) + '  ·  Press SPACE to play again', cv.width/2, cv.height/2 + 40);
+    }
+  }
+  (function loop(){ update(); draw(); requestAnimationFrame(loop); })();
+}
+</script>
+</body>
+</html>
